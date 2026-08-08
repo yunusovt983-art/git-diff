@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Форж — git-платформа с нуля на Rust</title>
+<meta name="description" content="High-Level Design проекта «Форж»: GitHub-подобная платформа поверх собственной реализации git на Rust — 29 крейтов, семь схем архитектуры в ANSI, границы контекстов и классы дефектов.">
+<meta property="og:title" content="Форж — git-платформа с нуля на Rust">
+<meta property="og:description" content="Свой формат объектов, свои пакфайлы, свой протокол, свой веб. 29 крейтов, 94 140 строк Rust, семь схем архитектуры в ANSI.">
+<meta property="og:type" content="article">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%23b8410e'/><path d='M3 11h10M4.5 8.5h7M6 6h4' stroke='%23fff' stroke-width='1.3' stroke-linecap='round'/></svg>">
+</head>
+<body>
+
+<style>
+  :root {
+    --paper:      #f4f2ee;
+    --surface:    #fdfcfa;
+    --plate:      #faf8f5;
+    --ink:        #1b1a18;
+    --ink-2:      #55524c;
+    --ink-3:      #837f77;
+    --line:       #ded9d0;
+    --rule:       #c2bcb0;
+    --accent:     #b8410e;
+    --accent-2:   #d9662c;
+    --ok:         #2f6b3d;
+    --warn:       #8a6212;
+    --crit:       #a82525;
+    --console-bg: #16130f;
+    --console-ink:#ded8cd;
+    --console-dim:#7d766a;
+    --nav-bg:     rgba(244, 242, 238, .88);
+
+    --f-display: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --f-body:    ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --f-ui:      ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --measure: 66ch;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --paper: #12110f; --surface: #1b1917; --plate: #e6e2da;
+      --ink: #ece8e1; --ink-2: #ada79d; --ink-3: #837d72;
+      --line: #2d2a26; --rule: #423d36;
+      --accent: #ff7a45; --accent-2: #d9662c;
+      --ok: #6fbf7f; --warn: #d8a63c; --crit: #ef7070;
+      --console-bg: #0c0a08; --nav-bg: rgba(18, 17, 15, .88);
+    }
+  }
+  :root[data-theme="dark"] {
+    --paper: #12110f; --surface: #1b1917; --plate: #e6e2da;
+    --ink: #ece8e1; --ink-2: #ada79d; --ink-3: #837d72;
+    --line: #2d2a26; --rule: #423d36;
+    --accent: #ff7a45; --accent-2: #d9662c;
+    --ok: #6fbf7f; --warn: #d8a63c; --crit: #ef7070;
+    --console-bg: #0c0a08; --nav-bg: rgba(18, 17, 15, .88);
+  }
+  :root[data-theme="light"] {
+    --paper: #f4f2ee; --surface: #fdfcfa; --plate: #faf8f5;
+    --ink: #1b1a18; --ink-2: #55524c; --ink-3: #837f77;
+    --line: #ded9d0; --rule: #c2bcb0;
+    --accent: #b8410e; --accent-2: #d9662c;
+    --ok: #2f6b3d; --warn: #8a6212; --crit: #a82525;
+    --console-bg: #16130f; --nav-bg: rgba(244, 242, 238, .88);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--f-body);
+    font-size: 1rem;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  /* ── навигация ─────────────────────────────────────── */
+  .topbar {
+    position: sticky; top: 0; z-index: 10;
+    background: var(--nav-bg);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 92rem; margin: 0 auto;
+    padding: .55rem clamp(1.1rem, 4vw, 3rem);
+    display: flex; align-items: center; gap: 1rem 1.4rem; flex-wrap: wrap;
+    font-family: var(--f-ui); font-size: .8rem;
+  }
+  .brand {
+    font-family: var(--f-display); font-weight: 600; letter-spacing: -.01em;
+    color: var(--ink); text-decoration: none; margin-right: auto;
+  }
+  .brand b { color: var(--accent); }
+  .topbar nav { display: flex; gap: 1rem; flex-wrap: wrap; }
+  .topbar nav a { color: var(--ink-2); text-decoration: none; }
+  .topbar nav a:hover { color: var(--accent); }
+  .topbar nav a:focus-visible, .brand:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px;
+  }
+
+  .wrap {
+    max-width: 92rem; margin: 0 auto;
+    padding: clamp(1.8rem, 4vw, 3.5rem) clamp(1.1rem, 4vw, 3rem) 5rem;
+    display: flex; flex-direction: column; gap: clamp(2.5rem, 5vw, 4rem);
+  }
+
+  /* ── шапка ─────────────────────────────────────────── */
+  .masthead { display: flex; flex-direction: column; gap: 1.1rem; }
+  .eyebrow {
+    font-family: var(--f-display); font-size: .74rem; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--ink-3);
+    display: flex; flex-wrap: wrap; gap: .35rem .9rem;
+  }
+  .eyebrow b { color: var(--accent); font-weight: 600; }
+  h1 {
+    font-family: var(--f-display);
+    font-size: clamp(1.8rem, 5.2vw, 2.6rem);
+    line-height: 1.08; letter-spacing: -.02em; font-weight: 600;
+    text-wrap: balance; margin: 0;
+  }
+  h1 span { color: var(--accent); }
+  .standfirst { max-width: var(--measure); font-size: 1.15rem; color: var(--ink-2); text-wrap: pretty; }
+  .figures {
+    display: flex; flex-wrap: wrap; gap: .4rem 2.2rem;
+    border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+    padding: .9rem 0; margin: 0;
+    font-family: var(--f-ui); font-variant-numeric: tabular-nums;
+  }
+  .figures div { display: flex; align-items: baseline; gap: .45rem; }
+  .figures dt { font-size: 1.35rem; font-family: var(--f-display); color: var(--ink); }
+  .figures dd { margin: 0; font-size: .82rem; color: var(--ink-3); }
+
+  /* ── типографика ───────────────────────────────────── */
+  section { display: flex; flex-direction: column; gap: 1.1rem; scroll-margin-top: 4.5rem; }
+  h2 {
+    font-family: var(--f-display); font-size: 1.9rem; line-height: 1.15;
+    letter-spacing: -.015em; font-weight: 600; margin: 0; text-wrap: balance;
+  }
+  h3 { font-family: var(--f-display); font-size: 1.15rem; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+  p { margin: 0; max-width: var(--measure); text-wrap: pretty; }
+  code {
+    font-family: var(--f-display); font-size: .87em;
+    background: color-mix(in oklab, var(--accent) 12%, transparent);
+    padding: .08em .32em; border-radius: 2px;
+  }
+  a { color: var(--accent); text-underline-offset: .18em; }
+  b, strong { font-weight: 600; }
+
+  /* ── консоль: сюда идут ANSI-схемы ─────────────────── */
+  figure { margin: 0; display: flex; flex-direction: column; gap: .6rem; }
+  .console {
+    background: var(--console-bg); color: var(--console-ink);
+    font-family: var(--f-display); font-variant-ligatures: none;
+    font-size: .82rem; line-height: 1.45;
+    padding: 1.1rem 1.2rem; overflow-x: auto; border-left: 3px solid var(--accent-2);
+    margin: 0; white-space: pre; tab-size: 4;
+  }
+  .console .d { color: var(--console-dim); }
+  .console .a { color: #ff8a52; }
+  .console .g { color: #7fb886; }
+  .console .y { color: #d8a63c; }
+  .console .w { color: #fbf7f0; font-weight: 600; }
+  figcaption { font-family: var(--f-ui); font-size: .8rem; color: var(--ink-3); max-width: var(--measure); }
+  figcaption b { color: var(--ink-2); font-weight: 600; }
+  figcaption code { background: color-mix(in oklab, var(--accent) 10%, transparent); }
+  .figset { display: flex; flex-direction: column; gap: 2.2rem; }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: .3rem 1.4rem;
+    font-family: var(--f-display); font-size: .74rem; color: var(--ink-3);
+  }
+  .legend b { color: var(--accent); font-weight: 600; }
+
+  /* ── таблицы ───────────────────────────────────────── */
+  .tablewrap { overflow-x: auto; }
+  table {
+    border-collapse: collapse; width: 100%; font-family: var(--f-ui);
+    font-size: .88rem; font-variant-numeric: tabular-nums;
+  }
+  caption {
+    text-align: left; font-family: var(--f-ui); font-size: .73rem;
+    letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); padding-bottom: .5rem;
+  }
+  th, td { text-align: left; padding: .5rem .8rem .5rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--ink-2); border-bottom-color: var(--rule); white-space: nowrap; }
+  td.no  { color: var(--crit); }
+  td.yes { color: var(--ok); }
+  td.dim { color: var(--ink-3); }
+  td.num { font-family: var(--f-display); text-align: right; white-space: nowrap; }
+  td .mono, th .mono { font-family: var(--f-display); }
+  .gate td:first-child { font-family: var(--f-display); color: var(--accent); white-space: nowrap; }
+
+  /* ── прочее ────────────────────────────────────────── */
+  .callout { border-left: 3px solid var(--accent); padding: .2rem 0 .2rem 1rem; color: var(--ink-2); max-width: var(--measure); }
+  .callout b { color: var(--ink); }
+  .stack { display: flex; flex-direction: column; gap: 1rem; }
+  .split { display: grid; gap: 1.2rem 2.5rem; grid-template-columns: 1fr; }
+  @media (min-width: 56rem) { .split { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); align-items: start; } }
+  .cards { display: grid; gap: 1.1rem 2rem; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); }
+  .card { display: flex; flex-direction: column; gap: .35rem; border-top: 1px solid var(--rule); padding-top: .7rem; }
+  .card p { max-width: none; font-size: .95rem; color: var(--ink-2); }
+  ul.plain { margin: 0; padding-left: 1.1rem; max-width: var(--measure); }
+  ul.plain li { margin-bottom: .4rem; }
+  ul.plain li::marker { color: var(--accent); }
+
+  /* ── стопка слоёв ──────────────────────────────────── */
+  .layers { display: flex; flex-direction: column; gap: .5rem; }
+  .layer {
+    display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .3rem 1.4rem;
+    border-left: 2px solid var(--rule); padding: .55rem 0 .55rem 1rem;
+  }
+  .layer.core { border-left-color: var(--accent); }
+  .layer .lname {
+    font-family: var(--f-display); font-size: .74rem; letter-spacing: .12em;
+    text-transform: uppercase; color: var(--ink-3); padding-top: .35rem;
+  }
+  .crates { display: flex; flex-wrap: wrap; gap: .25rem .4rem; margin-bottom: .35rem; }
+  .crate {
+    font-family: var(--f-display); font-size: .74rem; color: var(--ink-2);
+    border: 1px solid var(--line); padding: .05rem .4rem; border-radius: 2px; white-space: nowrap;
+  }
+  .crate.new { border-color: var(--accent); color: var(--accent); }
+  .layer .note { font-size: .95rem; color: var(--ink-2); }
+
+  footer {
+    border-top: 1px solid var(--rule); padding-top: 1.2rem;
+    font-family: var(--f-ui); font-size: .85rem; color: var(--ink-3);
+    display: flex; flex-direction: column; gap: .5rem;
+  }
+  footer code { background: none; color: var(--ink-2); }
+</style>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#top">форж<b>/</b>git-diff</a>
+    <nav>
+      <a href="#context">Контекст</a>
+      <a href="#ansi">Схемы</a>
+      <a href="#layers">Слои</a>
+      <a href="#ddd">Границы</a>
+      <a href="#crates">Крейты</a>
+      <a href="#quality">Качество</a>
+      <a href="#debt">Долги</a>
+    </nav>
+  </div>
+</div>
+
+<div class="wrap" id="top">
+
+  <header class="masthead">
+    <div class="eyebrow">
+      <span>git-diff</span>
+      <span><b>e8c4070</b></span>
+      <span>7 августа 2026</span>
+      <span>Rust · DDD · git как эталон</span>
+    </div>
+    <h1>Форж — <span>git-платформа</span> с нуля на Rust</h1>
+    <p class="standfirst">Свой формат объектов, свои пакфайлы, свой протокол, свой веб. Ни одной сторонней git-библиотеки: <code>libgit2</code> и <code>gitoxide</code> в дереве нет — есть 29 крейтов, которые делают то же самое и проверяются против настоящего <code>git</code> как против эталона.</p>
+    <dl class="figures">
+      <div><dt>29</dt><dd>крейтов</dd></div>
+      <div><dt>94 140</dt><dd>строк Rust</dd></div>
+      <div><dt>1 067</dt><dd>тест-функций</dd></div>
+      <div><dt>0</dt><dd>warnings у clippy -D</dd></div>
+      <div><dt>196</dt><dd>заметок Wiki</dd></div>
+      <div><dt>396</dt><dd>коммитов</dd></div>
+    </dl>
+  </header>
+
+  <section id="context">
+    <h2>Что это за программа</h2>
+    <p>Форж — монолитный бинарник <code>forge-server</code>, который одновременно отдаёт веб-интерфейс, говорит по git-протоколу поверх HTTP и SSH и держит платформенную часть: пользователей, организации, репозитории, задачи, pull request, вехи, релизы, вебхуки, LFS.</p>
+    <p>Хранилище — настоящий каталог <code>.git</code> на диске. Это не деталь реализации, а требование приёмки: любой репозиторий Форжа должен открываться настоящим <code>git</code>, и наоборот. Поэтому эталон в тестах — вывод системного <code>git</code>, а не собственные ожидания.</p>
+    <p class="callout">Зависимости расположены строго вниз: крейт нижнего слоя ничего не знает о верхних. Проверяется это <b>не соглашением</b>, а тем, что в <code>Cargo.toml</code> нижних крейтов верхних просто нет — цикл не соберётся.</p>
+    <div class="split">
+      <div class="stack">
+        <h3>Три доктрины, определяющие, куда класть код</h3>
+        <ul class="plain">
+          <li><b>Проекции.</b> Вся логика страницы — обычная функция в <code>forge-api::data</code>, возвращающая готовые данные. <code>forge-web</code> — тонкая шкура. Логику в шаблоне нельзя протестировать иначе как через HTTP, поэтому её там нет.</li>
+          <li><b>Настоящий git — эталон.</b> Там, где Форж реализует то, что умеет <code>git</code>, тест сравнивает не с ожиданием автора, а с выводом системного <code>git</code> на том же дереве. Так нашлись все ошибки Myers-diff и разбора пакфайлов.</li>
+          <li><b>Сделано — значит подключено.</b> Механизм готов, когда у него есть вызывающий на каждом входе, а не когда он написан. Отдельный класс дефектов — ровно про это.</li>
+        </ul>
+      </div>
+      <div class="stack">
+        <h3>Единица развёртывания — один процесс</h3>
+        <p>Это не «пока что», а решение: <code>platform-*</code> делят один <code>database_url</code> и один каталог репозиториев, поэтому разнести их по машинам сейчас нельзя без слоя, которого нет. Взамен нет и распределённой транзакции — а именно она обычно и покупается такой ценой, что дешевле было не покупать.</p>
+        <p>Порты по умолчанию: <code>127.0.0.1:8080</code> — HTTP, <code>:2222</code> — SSH, <code>:9000</code> и <code>:9001</code> — агентский транспорт.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="ansi">
+    <h2>Архитектура: семь схем</h2>
+    <p>Дальше — та же система так, как она выглядит в терминале: от внешнего мира до одной транзакции. Схемы отвечают на четыре вопроса подряд — <b>кто говорит с системой</b>, <b>из чего она состоит</b>, <b>что от чего зависит</b> и <b>как через неё проходит один запрос</b>. Всё сверено с кодом коммита <code>e8c4070</code>, а не с планом; рамки не набраны руками, а посчитаны — поэтому колонки сходятся.</p>
+    <p class="callout">Всё нарисовано <b>чистым ASCII</b> — <code>+ - | v ^ &gt;</code>, ни одного символа псевдографики. Рамка не должна зависеть ни от покрытия шрифта, ни от кодировки: это читают и в терминале, и в письме, и через <code>curl | less</code>.</p>
+
+    <div class="figset">
+      <figure>
+        <pre class="console">+- <span class="w">ВНЕШНИЙ МИР</span> ------------------------------------------------------------+
+| браузер     git CLI      git-lfs     CI-робот     AI-агент               |
++--------------------------------------------------------------------------+
+   |           |            |           |            |
+   | HTML      | pkt-line   | Batch API | JSON       | frame/xdc
+   v           v            v           v            v
++- ОДИН ПРОЦЕСС — <span class="a">forge-server</span> --------------------------------------------+
+| axum <span class="a">:8080</span> HTTP    russh <span class="a">:2222</span> SSH    transport <span class="a">:9000/:9001</span>              |
+| <span class="d">102 маршрута HTML · 75 маршрутов JSON · 6 маршрутов git-протокола</span>        |
+| <span class="y">лимиты тела, rate limit и доверие к X-Forwarded-For живут ЗДЕСЬ</span>          |
++--------------------------------------------------------------------------+
+        |                                          |
+        v                                          v
++- <span class="w">КАТАЛОГ .git НА ДИСКЕ</span> -----------+  +- <span class="w">SQLite</span> --------------------------+
+| loose · pack · refs · reflog      |  | люди · задачи · PR · вехи         |
+| <span class="g">источник истины про ИСТОРИЮ</span>       |  | <span class="g">источник истины про ПЛАТФОРМУ</span>     |
+| открывается настоящим git         |  | про историю не знает ничего       |
++-----------------------------------+  +-----------------------------------+</pre>
+        <figcaption><b>Фиг. 1 · контекст.</b> Пять внешних собеседников, пять разных форматов и один процесс за ними. Два хранилища ниже — не выбор технологий, а разделение ответственности: про историю знает только каталог <code>.git</code>.</figcaption>
+      </figure>
+
+      <figure>
+        <pre class="console">+- <span class="w">ВХОДЫ — сюда приходит враждебный ввод</span> ----------------------------------+
+| <span class="w">forge-server</span>  info/refs · upload-pack · receive-pack · lfs/batch         |
+|               /-/metrics · SSH-канал · лимит тела · rate limit           |
+| <span class="w">forge-web</span>     102 маршрута · HTML · CSRF · Wiki                          |
+| <span class="w">forge-api</span>     75 маршрутов · JSON                                        |
++--------------------------------------------------------------------------+
+          |  <span class="d">HTML-кожа</span>            |  <span class="d">JSON-кожа</span>
+          +-----------+-----------+
+                      v
++- СЛОЙ ПРИЛОЖЕНИЯ — <span class="a">forge-api::data</span> («проекция») -------------------------+
+| <span class="a">93</span> функции · <span class="a">10 878</span> строк · <span class="y">ОДИН путь для обеих кож</span>                      |
+| права -&gt; чтение -&gt; страница курсором -&gt; запись события                   |
++--------------------------------------------------------------------------+
+            |                        |                      |
+            v                        v                      v
++- <span class="w">ПЛАТФОРМА</span> -----------+ +- <span class="w">ЯДРО GIT</span> ----------+ +- <span class="w">СЛУЖБЫ</span> -----------+
+| 12 крейтов platform-* | | forge-git-repo      | | forge-jobs         |
+| по одному на контекст | | -diff · -protocol   | | forge-transport    |
+| SQLite через forge-db | | каталог .git        | | forge-agent        |
++-----------------------+ +---------------------+ +--------------------+</pre>
+        <figcaption><b>Фиг. 2 · внутри процесса.</b> Главная линия всей архитектуры — сужение в середине. Три входа принимают три формата, но за ними ровно один слой, где живут права, чтение и запись событий. Кожа сверху ничего не решает: одна раскладывает готовую структуру в HTML, другая — в <code>serde_json</code>.</figcaption>
+      </figure>
+
+      <figure>
+        <pre class="console">+- <span class="w">ЗАВИСИМОСТИ ИДУТ ТОЛЬКО ВНИЗ</span> -------------------------------------------+
+| <span class="g">проверяется не соглашением, а тем, что в Cargo.toml нижнего крейта</span>       |
+| <span class="g">верхнего просто нет — иначе не соберётся</span>                                 |
++--------------------------------------------------------------------------+
+
+ <span class="a">[8</span>] <span class="w">forge-server</span> .......... бинарник: маршруты, SSH, GC, метрики
+      |          \
+      v           v
+ <span class="a">[7</span>] <span class="w">forge-web</span>   <span class="w">forge-api</span> ......... HTML-кожа / JSON-кожа
+       \          /
+        v        v
+ <span class="a">[6</span>] platform-issues · -pulls · -milestones · -releases · -webhooks
+     platform-permissions · -orgs · -repos · -events · -entity-cache
+     platform-users ......... по крейту на ограниченный контекст
+      |                                                 |
+      v                                                 |
+ <span class="a">[5</span>] <span class="w">forge-db</span> ..... единственный, кто знает про SQL     |
+                                                        v
+ <span class="a">[4</span>] forge-git-diff · forge-git-protocol · forge-entities · forge-jobs
+      |
+      v
+ <span class="a">[3</span>] <span class="w">forge-git-repo</span> ... фасад: log, merge, blame, compare, fsck
+      |
+      v
+ <span class="a">[2</span>] forge-git-odb  --&gt;  forge-git-pack
+      |
+      v
+ <span class="a">[1</span>] forge-git-object · forge-git-refs
+      |
+      v
+ <span class="a">[0</span>] forge-oid  --&gt;  forge-hash-algo ..... SHA-1 / SHA-256 за типом
+
+ <span class="d">в стороне от лестницы:</span>
+ <span class="d">forge-transport и platform-lfs — ноль внутренних зависимостей</span>
+ <span class="d">forge-agent -&gt; forge-transport + forge-git-repo + forge-git-protocol</span></pre>
+        <figcaption><b>Фиг. 3 · граф зависимостей.</b> Уровни здесь не пожелание, а факт из <code>Cargo.toml</code>: <code>forge-git-object</code> не может знать про <code>platform-issues</code> — такой строки в его манифесте нет, а добавить её значит завести цикл. Санкционированных исключений среди <code>platform-*</code> ровно два: <code>platform-repos</code> и <code>platform-pulls</code> перепрыгивают уровни и ходят в <code>forge-git-repo</code> напрямую — форк и слияние работают с историей, а не с метаданными о ней.</figcaption>
+      </figure>
+
+      <figure>
+        <pre class="console">+- <span class="w">ЧТО ГДЕ ЛЕЖИТ</span> ----------------------------------------------------------+
+| <span class="w">КАТАЛОГ .git</span>                      | <span class="w">SQLite</span>                               |
+| ----------------------------------+--------------------------------------|
+| коммиты, деревья, блобы           | пользователи, сессии, PAT, ключи     |
+| паки и их индексы                 | репозитории, права, форки            |
+| ссылки, packed-refs, reflog       | задачи, PR, вехи, релизы             |
+| заметки, mailmap, attributes      | вебхуки и журнал доставок            |
+| объекты LFS по содержимому        | лента событий, кэш entity-graph      |
+|                                                                          |
+| <span class="y">правило границы:</span> ни одна таблица не дублирует то, что уже есть           |
+| в каталоге .git. Ветка в SQLite не хранится — она читается из refs.      |
++--------------------------------------------------------------------------+</pre>
+        <figcaption><b>Фиг. 4 · граница хранилищ.</b> Ветка в SQLite не хранится — она читается из <code>refs</code> при каждом запросе. Хранимая копия разъезжалась бы с реальностью при каждом <code>push</code>, и разъезда не увидел бы ни один тест, который сам же обе стороны и пишет. Тот же довод стоит за счётчиком «закрыто N из M» у вехи: он считается <code>GROUP BY</code>, а не хранится.</figcaption>
+      </figure>
+
+      <figure>
+        <pre class="console"> <span class="w">git clone</span>              <span class="w">forge-server</span>         <span class="w">git-protocol</span>      <span class="w">odb/pack</span>
+     |                        |                    |               |
+     |--- GET info/refs -----&gt;|                    |               |
+     |                        |--- advertise -----&gt;|               |
+     |                        |                    |--- refs -----&gt;|
+     |&lt;-- pkt-line: ссылки и capabilities (V0/V1/V2) --------------|
+     |                        |                    |               |
+     |--- POST upload-pack --&gt;|                    |               |
+     |   want/have, gzip      |  <span class="y">лимит тела 2 МиБ</span>  |               |
+     |                        |--- переговоры ----&gt;|               |
+     |                        |                    |--- обход ----&gt;|
+     |                        |                    |&lt;-- объекты ---|
+     |&lt;-- packfile: дельты и их база ------------------------------|
+
+ <span class="g">приёмка этого пути — не наш тест, а настоящий git:</span>
+ <span class="g">он клонирует у нас и мы клонируем у него, байт в байт</span></pre>
+        <figcaption><b>Фиг. 5 · путь чтения, <code>git clone</code>.</b> Отметка про лимит тела стоит не для красоты: механизм включался на 2 МиБ, а самый большой запрос во всех тестах весил 4 006 байт — то есть проверен не был никем, и ни один настоящий <code>push</code> через него не проходил.</figcaption>
+      </figure>
+
+      <figure>
+        <pre class="console">    <span class="w">HTML-кожа</span>                           <span class="w">JSON-кожа</span>
+  GET /o/r/pulls/7                  GET /api/o/r/pulls/7
+         |                                   |
+         +-----------------+-----------------+
+                           v
+            <span class="a">forge_api::data::&lt;проекция&gt;</span>
+     <span class="d">права -&gt; чтение -&gt; курсор -&gt; событие — ровно один раз</span>
+                           |
+       +----------------------+-------------------+
+       v                      v                   v
+ platform-pulls      platform-permissions   forge-git-diff
+ <span class="d">состояние, ворота</span>   <span class="d">кто спрашивает</span>         <span class="d">дифф голов</span>
+       |                      |                   |
+       +----------------------+-------------------+
+                              v
+                    <span class="w">одна структура данных</span>
+                       /              \
+               HTML-шаблон        serde_json
+
+ <span class="y">класс дефектов «вторая дверь»: JSON-ручка, зовущая хранилище</span>
+ <span class="y">мимо проекции. Пять таких нашлись — и все пять были зелёными.</span></pre>
+        <figcaption><b>Фиг. 6 · одна страница, две кожи.</b> Схема рисует инвариант, а не текущее состояние: пять JSON-ручек ей не соответствовали — звали хранилище напрямую, и заведённая через API задача не попадала в ленту активности вовсе. Тесты были зелёными с обеих сторон: у каждой двери свои проверки, и обе говорили правду про себя. Дефект виден именно на схеме — стрелка шла не туда, где нарисована.</figcaption>
+      </figure>
+
+      <figure>
+        <pre class="console"> <span class="w">git push</span>  --&gt;  <span class="w">forge-server</span> (receive-pack)
+                        |
+                        |  <span class="a">1</span> права ......... platform-permissions
+                        |  <span class="a">2</span> приём пака .... forge-git-pack
+                        |         <span class="d">разбирается как враждебный ввод</span>
+                        |  <span class="a">3</span> правила ветки .. platform-repos
+                        |  <span class="a">4</span> транзакция ..... forge-git-refs
+                        |         <span class="d">flock + проверка inode</span>
+                        v
+               <span class="w">старый oid -&gt; новый oid</span>
+                        |
+     +------------------+------------------+
+     v                                     v
+ <span class="g">BranchCreated / Push / BranchDeleted</span>     лента активности
+ <span class="d">platform-events — опубликованный язык</span>
+     |
+     v
+ <span class="w">platform-webhooks</span>: HMAC-подпись, ретраи, журнал доставок
+
+ <span class="y">один git push — несколько событий:</span> по одному на изменённую ссылку,
+ <span class="y">а тип события выбирается из пары (старый oid, новый oid).</span></pre>
+        <figcaption><b>Фиг. 7 · путь записи, <code>git push</code>.</b> Четыре шага перед транзакцией — это и есть порядок ворот. Права проверяются до приёма пака, а не после: иначе посторонний уже потратил нам диск. Правила ветки — до транзакции, а не внутри обработчика: гейт, обходимый вторым входом, гейтом не является.</figcaption>
+      </figure>
+    </div>
+
+    <div class="legend">
+      <span><b>v</b> зависимость или шаг вниз</span>
+      <span><b>--&gt;</b> вызов</span>
+      <span><b>+--+</b> граница компонента</span>
+      <span><b>[n]</b> уровень в графе зависимостей</span>
+    </div>
+
+    <p class="callout"><b>Чего на этих схемах нет.</b> Ни очереди сообщений, ни кэша между процессами, ни реплик, ни шины событий между контекстами. <code>platform-events</code> выглядит шиной, но ею не является: контексты не подписываются друг на друга и не реагируют на чужие события — это журнал для человека и для вебхуков. Событийная интеграция не введена не по забывчивости, а потому что интегрировать пока нечего.</p>
+  </section>
+
+  <section id="layers">
+    <h2>Слои снизу вверх</h2>
+    <p>Тот же граф, разложенный по назначению, а не по номеру уровня. Оранжевым отмечены крейты, появившиеся с прошлой редакции этого документа.</p>
+    <div class="layers">
+      <div class="layer core">
+        <div class="lname">Хеш и адрес</div>
+        <div>
+          <div class="crates"><span class="crate">forge-hash-algo</span><span class="crate">forge-oid</span></div>
+          <p class="note">SHA-1 и SHA-256 за одним интерфейсом, идентификатор объекта как тип. Всё остальное дерево параметризовано <code>HashKind</code>, а не прибито к SHA-1.</p>
+        </div>
+      </div>
+      <div class="layer core">
+        <div class="lname">Объекты</div>
+        <div>
+          <div class="crates"><span class="crate">forge-git-object</span></div>
+          <p class="note">Blob, tree, commit, tag: разбор и сериализация байт в байты. Здесь же валидация имён элементов дерева — та самая, что позже оказалась подключённой только к одному входу.</p>
+        </div>
+      </div>
+      <div class="layer core">
+        <div class="lname">Хранилище</div>
+        <div>
+          <div class="crates"><span class="crate">forge-git-refs</span><span class="crate">forge-git-pack</span><span class="crate">forge-git-odb</span></div>
+          <p class="note">Ссылки с транзакциями и reflog, пакфайлы с дельтами и индексом, база объектов с кэшем. Захват ссылки — <code>flock</code> с проверкой inode: лок процесса, убитого <code>SIGKILL</code>, перенимается сам, а лок чужой реализации — никогда.</p>
+        </div>
+      </div>
+      <div class="layer core">
+        <div class="lname">Репозиторий</div>
+        <div>
+          <div class="crates"><span class="crate">forge-git-repo</span></div>
+          <p class="note">Фасад над слоями ниже: обход истории, merge-base, слияние, checkout, сборка коммитов, сборка мусора с двухнедельной отсрочкой для свежих loose-объектов.</p>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="lname">Домен</div>
+        <div>
+          <div class="crates"><span class="crate">forge-git-diff</span><span class="crate">forge-git-protocol</span><span class="crate">forge-entities</span><span class="crate">forge-jobs</span><span class="crate">forge-db</span></div>
+          <p class="note">Myers-diff с потолком дистанции правки, upload-pack и receive-pack, entity-graph кода, фоновые задачи. <code>forge-db</code> держит канонический формат отметки времени — девять цифр в долях секунды, чтобы порядок строк совпадал с порядком моментов.</p>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="lname">Платформа</div>
+        <div>
+          <div class="crates"><span class="crate">platform-users</span><span class="crate">platform-orgs</span><span class="crate">platform-repos</span><span class="crate">platform-issues</span><span class="crate">platform-pulls</span><span class="crate">platform-releases</span><span class="crate">platform-permissions</span><span class="crate">platform-webhooks</span><span class="crate">platform-events</span><span class="crate">platform-lfs</span><span class="crate">platform-entity-cache</span><span class="crate new">platform-milestones</span></div>
+          <p class="note">По одному крейту на предметную область. Права вынесены отдельно и вызываются из каждого входа, а не встроены в обработчики. <code>platform-milestones</code> с прошлой редакции доехал до main: веха носится и задачами, и pull request'ами, поэтому живёт отдельно от обоих — и номер ей выдаёт счётчик, а не <code>MAX(number)+1</code>, иначе удалённая веха отдавала бы свой номер следующей.</p>
+        </div>
+      </div>
+      <div class="layer">
+        <div class="lname">Внешние края</div>
+        <div>
+          <div class="crates"><span class="crate">forge-api</span><span class="crate">forge-web</span><span class="crate">forge-transport</span><span class="crate">forge-agent</span><span class="crate">forge-server</span></div>
+          <p class="note">API и проекции данных, HTML-обёртка, транспорт, агент, бинарник. Здесь же живут все лимиты, принимающие враждебный ввод: тело запроса, размер архива, ключ кэша диффов, доверие к <code>X-Forwarded-For</code>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="ddd">
+    <h2>Границы смысла</h2>
+    <p>Слои выше отвечают на вопрос «что от чего зависит». Этот раздел отвечает на другой: <b>где проходят границы смысла</b> — какие части системы имеют право на собственный язык, какие обязаны говорить чужим, и кто кому доверяет.</p>
+
+    <div class="figset">
+      <figure>
+        <pre class="console">+- <span class="w">ВНЕШНИЙ МИР</span> ------------------------------------------------------------+
+| браузер  ·  <span class="w">настоящий git</span>  ·  CI-робот  ·  вебхук-приёмник  ·  LFS-клиент|
++--------------------------------------------------------------------------+
+     |  HTML                |  pkt-line              |  JSON
+     v                      v                        v
++- <span class="a">СЛОЙ ПРИЛОЖЕНИЯ — forge-api::data («проекция»)</span> -------------------------+
+| одна функция на действие · права · события · страницы курсором           |
+| <span class="y">две кожи, один путь: forge-web и JSON-фасад зовут ОДНО И ТО ЖЕ</span>           |
++--------------------------------------------------------------------------+
+     |            |            |            |            |
+     v            v            v            v            v
++- ОГРАНИЧЕННЫЕ КОНТЕКСТЫ -------------------------------------------------+
+| <span class="w">СОВМЕСТНАЯ РАБОТА</span>   issues · pulls · <span class="a">milestones</span>                          |
+| <span class="w">ХОСТИНГ КОДА</span>        repos · forge-git-repo · lfs                         |
+| <span class="w">ЛИЧНОСТЬ И ДОСТУП</span>   users · orgs · permissions                           |
+| <span class="w">ВЫПУСК</span>              releases                                             |
+| <span class="w">ИНТЕГРАЦИИ</span>          webhooks · jobs · agent                              |
++--------------------------------------------------------------------------+
+     |                                              |
+     v                                              v
++- <span class="g">ОБЩЕЕ ЯДРО (Shared Kernel)</span> ---------------------------------------------+
+| platform-permissions · forge-db (каноническое время)                     |
+| <span class="g">меняется только по согласию ВСЕХ контекстов</span>                              |
++--------------------------------------------------------------------------+
+
++- <span class="y">ОПУБЛИКОВАННЫЙ ЯЗЫК (Published Language)</span> -------------------------------+
+| platform-events: IssueOpened · PullMerged · Push · …                     |
+| единственная форма, в которой контексты рассказывают о себе              |
+| ленте активности и вебхукам                                              |
++--------------------------------------------------------------------------+</pre>
+        <figcaption><b>Фиг. 8 · карта контекстов.</b> Ни один ограниченный контекст не знает про соседа: <code>platform-pulls</code> не зависит от <code>platform-issues</code> даже там, где код совпадает дословно. Функция экранирования <code>LIKE</code>-шаблона продублирована в обоих намеренно — общий крейт ради двенадцати строк завёл бы связь там, где её нет.</figcaption>
+      </figure>
+
+      <figure>
+        <pre class="console">+- ЧУЖАЯ МОДЕЛЬ -----------------------------------------------------------+
+| <span class="w">НАСТОЯЩИЙ GIT</span>  — формат .git на диске, pkt-line, upload-pack             |
+| не наш, менять нельзя                                                    |
++--------------------------------------------------------------------------+
+     |                                                  ^
+     |  <span class="a">CF: вверх по течению, принимаем как есть</span>          |
+     v                                                  |
++- <span class="w">ЯДРО ДОМЕНА FORGE</span> ------------------------------------------------------+
+| forge-git-object · -pack · -refs · -odb · -repo · -diff · -protocol      |
+| <span class="g">эталон приёмки: тест сравнивает вывод с настоящим git</span>                    |
++--------------------------------------------------------------------------+</pre>
+        <figcaption><b>Фиг. 9 · отношение к настоящему git: конформист.</b> Редкое отношение, выбранное осознанно. Мы не строим слой защиты от чужой модели и не переводим её в свою: формат git принимается как есть, целиком, включая его странности. Плата — невозможность «улучшить» формат; выгода — то, что репозиторий Форжа открывается системным <code>git</code>, а его репозиторий открывается нами.</figcaption>
+      </figure>
+
+      <figure>
+        <pre class="console">+- <span class="w">АГРЕГАТ Repository</span> -----------------------------------------------------+
+| корень      Repo                                                         |
+| сущности    BranchRule · Collaborator · Webhook                          |
+| значения    <span class="a">RepoId</span> · <span class="a">Visibility</span> · <span class="a">ObjectId</span>                               |
+| <span class="g">инвариант</span>   видимость форка наследуется от оригинала                     |
+| <span class="g">инвариант</span>   имя уникально в пределах владельца                           |
++--------------------------------------------------------------------------+
+
++- <span class="w">АГРЕГАТ Issue</span> ----------------------------------------------------------+
+| корень      Issue                                                        |
+| сущности    Comment                                                      |
+| значения    <span class="a">IssueId</span> · <span class="a">IssueState</span> · <span class="a">Label</span> · <span class="a">Timestamp</span>                     |
+| <span class="g">инвариант</span>   номер выдаётся В ОДНОЙ ТРАНЗАКЦИИ со вставкой:               |
+|             иначе двое одновременных получают один номер                 |
++--------------------------------------------------------------------------+
+
++- <span class="w">АГРЕГАТ PullRequest</span> ----------------------------------------------------+
+| корень      PullRequest                                                  |
+| сущности    Review · DiffComment                                         |
+| значения    <span class="a">PullId</span> · <span class="a">PullState</span> · <span class="a">MergeStrategy</span> · <span class="a">draft</span>                   |
+| <span class="g">инвариант</span>   слить можно только открытый и не-черновик, без               |
+|             незакрытых тредов и без требований правок                    |
+| <span class="y">ВОРОТА</span>      стоят В ХРАНИЛИЩЕ, а не в слое приложения: гейт,             |
+|             обходимый прямым вызовом метода, — не гейт                   |
+| <span class="y">ЗЕРКАЛО</span>     те же условия повторены в mergeable(), иначе                 |
+|             кнопка «Merge» ведёт к отказу 409                            |
++--------------------------------------------------------------------------+
+
++- <span class="a">АГРЕГАТ Milestone</span> ------------------------------------------ на main ---+
+| корень      Milestone                                                    |
+| значения    <span class="a">MilestoneId</span> · <span class="a">MilestoneState</span> · <span class="a">DueOn</span> (дата, не момент)       |
+| <span class="g">инвариант</span>   название непусто и уникально в репозитории                   |
+| <span class="g">инвариант</span>   номер резолвится ТОЛЬКО внутри своего репозитория:           |
+|             чужая веха не прикрепляется не проверкой, а                  |
+|             отсутствием пути к ней                                       |
+| НЕ инвариант «нельзя закрыть веху с открытыми задачами» —                |
+|             правило придумано, и тест фиксирует отказ от него            |
++--------------------------------------------------------------------------+</pre>
+        <figcaption><b>Фиг. 10 · агрегаты и их инварианты.</b> Ссылки между агрегатами — только по идентификатору, никаких объектных графов поперёк границ. У задачи лежит <code>milestone_id</code>, а не веха; у вехи не лежит список задач вовсе.</figcaption>
+      </figure>
+    </div>
+
+    <div class="split">
+      <div class="tablewrap">
+        <table>
+          <caption>Единый язык</caption>
+          <thead><tr><th>Термин проекта</th><th>Что значит</th><th>Ближайшее в каноне</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mono">проекция</span></td><td>Функция слоя приложения, отдающая готовые данные обеим кожам сразу</td><td class="dim">Application Service + Read Model</td></tr>
+            <tr><td><span class="mono">ворота</span></td><td>Отказ, который нельзя обойти, потому что стоит в самом агрегате</td><td class="dim">Invariant в Aggregate Root</td></tr>
+            <tr><td><span class="mono">предсказатель</span></td><td>Функция «получится ли», по которой интерфейс включает кнопку</td><td class="dim">Specification</td></tr>
+            <tr><td><span class="mono">вторая дверь</span></td><td>Путь к тому же эффекту в обход проекции; класс дефектов</td><td class="dim">Обход Application Layer</td></tr>
+            <tr><td><span class="mono">арка</span></td><td>Одна законченная возможность = одна ветка = один PR</td><td class="dim">Vertical slice</td></tr>
+            <tr><td><span class="mono">живой прогон</span></td><td>Проверка на поднятом сервере настоящим клиентом</td><td class="dim">End-to-end acceptance</td></tr>
+            <tr><td><span class="mono">веха</span></td><td>Общая цель, к которой приписывают и задачи, и pull request'ы</td><td class="dim">Milestone</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="stack">
+        <h3>Где мы отступаем от канона — и почему</h3>
+        <ul class="plain">
+          <li><b>Хранилище = репозиторий агрегата.</b> Отдельного слоя <code>Repository</code> поверх <code>Store</code> нет: <code>PullStore</code> одновременно и хранилище, и место, где живут инварианты. Ещё один слой добавил бы файл и ноль проверок — а инвариант, лежащий в хранилище, обойти нельзя даже прямым вызовом.</li>
+          <li><b>Транзакция шире агрегата.</b> Все контексты делят один <code>database_url</code>, поэтому «одна транзакция на агрегат» физически не обеспечена. Держится соглашением: ни один <code>SELECT</code> не ходит в таблицы чужого контекста — и это видно в <code>Cargo.toml</code>.</li>
+          <li><b>События — только наружу.</b> <code>platform-events</code> не шина: контексты не подписываются друг на друга. Это журнал для человека и вебхуков.</li>
+          <li><b>Anti-corruption layer отсутствует.</b> Следствие конформизма к git, а не упущение. Прослойка-переводчик появилась бы, будь у нас своя модель истории; своей модели нет — есть та же самая, байт в байт.</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="callout"><b>Что эта карта уже поймала.</b> Пять ручек JSON API оказались <em>второй дверью</em> — звали хранилище мимо слоя приложения, и задача, заведённая через API, не попадала в ленту активности вовсе. Ни один тест не падал: у каждой двери были свои проверки, и обе отвечали правду про себя.</p>
+  </section>
+
+  <section id="crates">
+    <h2>Двадцать девять крейтов</h2>
+    <p>Строки исходников и строки тестов; в счёт тестов входят только файлы в <code>tests/</code>. Ноль в этой колонке не значит, что крейт не проверяется: большинство держит тесты в модулях <code>#[cfg(test)]</code> рядом с кодом. Отдельный каталог заводился там, где приёмке нужен процесс, файловая система или враждебный ввод.</p>
+    <div class="tablewrap">
+      <table>
+        <caption>Объём кода на коммите e8c4070</caption>
+        <thead><tr><th>Крейт</th><th>src</th><th>tests/</th><th>Роль</th></tr></thead>
+        <tbody>
+          <tr><td><span class="mono">forge-api</span></td><td class="num">19 363</td><td class="num">709</td><td class="dim">Проекции данных и HTTP-обработчики</td></tr>
+          <tr><td><span class="mono">forge-web</span></td><td class="num">12 017</td><td class="num">0</td><td class="dim">HTML-шкура и Wiki</td></tr>
+          <tr><td><span class="mono">forge-git-repo</span></td><td class="num">7 590</td><td class="num">1 190</td><td class="dim">Фасад репозитория, merge, GC</td></tr>
+          <tr><td><span class="mono">forge-transport</span></td><td class="num">5 034</td><td class="num">216</td><td class="dim">Транспорт агентов, кадры, xdc</td></tr>
+          <tr><td><span class="mono">forge-git-diff</span></td><td class="num">4 979</td><td class="num">882</td><td class="dim">Myers-diff, дифф деревьев, knowledge-graph</td></tr>
+          <tr><td><span class="mono">platform-pulls</span></td><td class="num">4 923</td><td class="num">0</td><td class="dim">Pull request, ревью, комментарии к диффу</td></tr>
+          <tr><td><span class="mono">forge-git-protocol</span></td><td class="num">3 787</td><td class="num">538</td><td class="dim">upload-pack, receive-pack</td></tr>
+          <tr><td><span class="mono">forge-server</span></td><td class="num">3 528</td><td class="num">2 679</td><td class="dim">Бинарник, маршруты, лимиты, SSH</td></tr>
+          <tr><td><span class="mono">forge-git-pack</span></td><td class="num">3 086</td><td class="num">518</td><td class="dim">Пакфайлы, дельты, индекс</td></tr>
+          <tr><td><span class="mono">forge-git-object</span></td><td class="num">2 572</td><td class="num">0</td><td class="dim">Объекты git</td></tr>
+          <tr><td><span class="mono">forge-git-refs</span></td><td class="num">2 356</td><td class="num">905</td><td class="dim">Ссылки, транзакции, reflog</td></tr>
+          <tr><td><span class="mono">forge-entities</span></td><td class="num">2 225</td><td class="num">0</td><td class="dim">Entity-graph кода: tree-sitter, stack-graphs</td></tr>
+          <tr><td><span class="mono">platform-repos</span></td><td class="num">2 060</td><td class="num">0</td><td class="dim">Репозитории, форки, правила веток</td></tr>
+          <tr><td><span class="mono">platform-issues</span></td><td class="num">1 901</td><td class="num">114</td><td class="dim">Задачи и комментарии</td></tr>
+          <tr><td><span class="mono">forge-git-odb</span></td><td class="num">1 178</td><td class="num">173</td><td class="dim">База объектов и кэш</td></tr>
+          <tr><td><span class="mono">platform-webhooks</span></td><td class="num">1 113</td><td class="num">0</td><td class="dim">Вебхуки, подписи, ретраи</td></tr>
+          <tr><td><span class="mono">forge-agent</span></td><td class="num">953</td><td class="num">535</td><td class="dim">Агентский RPC поверх транспорта</td></tr>
+          <tr><td><span class="mono">platform-users</span></td><td class="num">909</td><td class="num">136</td><td class="dim">Аккаунты, сессии, PAT, SSH-ключи</td></tr>
+          <tr><td><span class="mono">platform-milestones</span></td><td class="num">868</td><td class="num">0</td><td class="dim">Вехи: общий носитель задач и PR</td></tr>
+          <tr><td><span class="mono">platform-lfs</span></td><td class="num">851</td><td class="num">123</td><td class="dim">LFS</td></tr>
+          <tr><td><span class="mono">forge-jobs</span></td><td class="num">713</td><td class="num">97</td><td class="dim">Фоновые задачи</td></tr>
+          <tr><td><span class="mono">platform-orgs</span></td><td class="num">660</td><td class="num">0</td><td class="dim">Организации и команды</td></tr>
+          <tr><td><span class="mono">forge-oid</span></td><td class="num">636</td><td class="num">0</td><td class="dim">Идентификаторы объектов</td></tr>
+          <tr><td><span class="mono">platform-permissions</span></td><td class="num">627</td><td class="num">0</td><td class="dim">Права доступа</td></tr>
+          <tr><td><span class="mono">platform-releases</span></td><td class="num">516</td><td class="num">0</td><td class="dim">Релизы поверх тегов</td></tr>
+          <tr><td><span class="mono">platform-events</span></td><td class="num">345</td><td class="num">0</td><td class="dim">Лента событий</td></tr>
+          <tr><td><span class="mono">forge-db</span></td><td class="num">164</td><td class="num">108</td><td class="dim">Пул, миграции, каноническое время</td></tr>
+          <tr><td><span class="mono">platform-entity-cache</span></td><td class="num">160</td><td class="num">0</td><td class="dim">Кэш entity-graph по oid блоба</td></tr>
+          <tr><td><span class="mono">forge-hash-algo</span></td><td class="num">103</td><td class="num">0</td><td class="dim">SHA-1 и SHA-256</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Итого 85 217 строк в <code>src/</code> и 8 923 в <code>tests/</code>; 1 067 тест-функций в 37 отдельных целях.</p>
+  </section>
+
+  <section id="quality">
+    <h2>Как держится качество</h2>
+    <p>Что именно должно быть зелёным, прежде чем ветка едет в main. Тесты прогоняются на <b>результате слияния</b>, а не на ветке: конфликт разрешается руками, и именно объединённое дерево может оказаться сломанным.</p>
+    <div class="tablewrap">
+      <table class="gate">
+        <caption>Ворота</caption>
+        <thead><tr><th>Ворота</th><th>Состояние</th><th>Что проверяет</th></tr></thead>
+        <tbody>
+          <tr><td>cargo test --workspace</td><td class="yes">96 наборов · 1 078 тестов · 0 падений</td><td>Прогоняется на результате слияния. Поломка, ради которой CI и заводили, не была видна ни на одной из веток по отдельности</td></tr>
+          <tr><td>cargo clippy -D warnings</td><td class="yes">0</td><td>Порог «ноль» держит сам себя; порог «примерно сто» не держит ничего. Дважды всплывало предупреждение, заметное только в объединении</td></tr>
+          <tr><td>cargo fmt --check</td><td class="yes">в CI</td><td>Включение стоило одного коммита на 166 файлов и 2 487 расхождений — решение принимал владелец, потому что оно навсегда переписывает построчное авторство</td></tr>
+          <tr><td>Wiki-ссылки</td><td class="yes">196 · 0 висячих</td><td>Каждый викилинк обязан указывать на существующую заметку. Тест кэширует дерево, поэтому перед прогоном нужен <code>touch</code> исходника</td></tr>
+          <tr><td>tools/unwired.py</td><td class="yes">шаг CI</td><td>Ищет <code>pub</code>-функции без единого вызывающего. Заведён после того, как <code>update_milestone</code> нашлась написанной, покрытой тестом хранилища и не вызванной ниоткуда: веху нельзя было переименовать</td></tr>
+          <tr><td>tools/link_targets.py</td><td class="yes">шаг CI</td><td>Сверяет адрес каждой внутренней ссылки в шаблонах с роутером. Парная проверка для форм — <code>form_targets.py</code>, заведённая после кнопки «Delete», слашей POST в маршрут, объявленный только как DELETE</td></tr>
+          <tr><td>tools/e2e_flow.sh</td><td class="yes">шаг CI</td><td>Весь поток одной командой: регистрация, push, клон, задача, PR, слияние, релиз, страницы — и те же действия через JSON API</td></tr>
+          <tr><td>Отрицательный контроль</td><td class="yes">обязателен</td><td>Новый тест должен быть показан красным на непочиненном коде. Зелёный тест, который никто не видел красным, ничего не доказывает</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="callout"><b>Мутационный стенд.</b> <code>tools/mutate.py</code> портит прод по одному месту за раз и смотрит, поймают ли это тесты. Ценность инструмента оказалась не в цифре, а в том, что первые четыре его редакции врали — и все четыре в лестную сторону: он считал пойманным любой упавший тест, читал одну строку <code>FAILED</code>, запускал крейты по отдельности и не имел таймаута.</p>
+
+    <h3>Классы дефектов</h3>
+    <p>Формулировки, обобщённые из дефектов, которые нашлись только живыми прогонами.</p>
+    <div class="cards">
+      <div class="card">
+        <h3>A — игрушечный масштаб</h3>
+        <p>Механизм включается на пороге, все тесты живут ниже порога. Код выглядит правильным, тесты зелёные, механизм за порогом не проверен никем — и обычно там не работает.</p>
+      </div>
+      <div class="card">
+        <h3>B — одна дверь из нескольких</h3>
+        <p>Проверка написана и верна, но у неё ровно один вызывающий, а путей к тому же эффекту несколько. Дефект не в проверке, а в счёте вызывающих — ищется грепом, а не чтением.</p>
+      </div>
+      <div class="card">
+        <h3>C — тест, не входящий в свой случай</h3>
+        <p>Утверждение верно, но данные подобраны так, что верная и неверная реализация дают один ответ. Планку <code>Write</code> проверяли парой «посторонний отказан, владелец прошёл», хотя владелец удовлетворяет и <code>Admin</code>.</p>
+      </div>
+      <div class="card">
+        <h3>D — возможность есть, пути нет</h3>
+        <p>Хранилище умеет то, чего интерфейс не показывает: <code>list_pulls_searched</code> честно дописывала <code>AND p.state = ?</code>, а проекция передавала туда литеральный <code>None</code> — сквозь три обёртки без вызывающих вне тестов.</p>
+      </div>
+    </div>
+
+    <div class="tablewrap">
+      <table>
+        <caption>Класс А в числах: порог и максимум, до которого доходили тесты</caption>
+        <thead><tr><th>Механизм</th><th>Порог</th><th>Максимум в тестах</th></tr></thead>
+        <tbody>
+          <tr><td>Лимит тела запроса</td><td class="dim"><span class="mono">2 МиБ</span></td><td class="no">4 006 байт — ни один настоящий push не проходил</td></tr>
+          <tr><td>gzip тела от git</td><td class="dim"><span class="mono">~18 ссылок</span></td><td class="no">2 ссылки — клонировать нельзя было ни один живой репозиторий</td></tr>
+          <tr><td>Поле <code>name</code> в tar</td><td class="dim"><span class="mono">100 байт</span></td><td class="no">17 байт; java-дерево давало два файла с одним именем</td></tr>
+          <tr><td>Память Myers-diff</td><td class="dim"><span class="mono">O(D²)</span></td><td class="no">D≈5; на D=40 000 — 8 секунд и 2,7 ГБ на один анонимный GET</td></tr>
+          <tr><td>Счётчик записей zip</td><td class="dim"><span class="mono">65 536</span></td><td class="no">десятки файлов</td></tr>
+          <tr><td>Список задач на странице</td><td class="dim"><span class="mono">без границы</span></td><td class="no">5 151 задача — 1,17 МБ HTML на один GET</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Практическое правило отсюда: увидев в коде числовой порог, сразу проверяй, есть ли тест <b>по ту сторону</b> от него. И следствие для самих правок — новую границу делают настраиваемой не ради гибкости в проде, а чтобы приёмка была прогоном, а не рассуждением.</p>
+  </section>
+
+  <section id="debt">
+    <h2>Что укрепили и что осталось открытым</h2>
+    <div class="tablewrap">
+      <table>
+        <caption>Укрепление ядра за последнюю серию арок</caption>
+        <thead><tr><th>Область</th><th>Было</th><th>Стало</th></tr></thead>
+        <tbody>
+          <tr><td><span class="mono">forge-git-refs</span></td><td class="dim">Перехват осиротевших локов по отпечатку владельца: 6 потерянных обновлений из 300, оба писателя рапортовали успех</td><td><code>flock</code> + проверка inode; 400/400 на потоках и 200/200 на процессах без потерь</td></tr>
+          <tr><td><span class="mono">forge-git-pack</span></td><td class="dim">Заявленный размер объекта верился на слово; <code>OBJ_OFS_DELTA</code> с дистанцией 0 крутил вечный цикл</td><td>Пак разбирается как враждебный ввод: <code>1&nbsp;&lt;&lt;&nbsp;60</code> — ошибка, а не <code>abort</code> процесса</td></tr>
+          <tr><td><span class="mono">forge-git-diff</span></td><td class="dim">Myers без потолка</td><td><code>MAX_EDIT_DISTANCE = 1000</code>, откат на «заменить всё», флаг <code>degraded</code> в результате</td></tr>
+          <tr><td><span class="mono">forge-db</span></td><td class="dim">Время хранилось RFC 3339 с долями переменной длины: <em>любой</em> <code>ORDER BY created_at</code> врал внутри секунды</td><td>Каноническая отметка в девять цифр плюс идемпотентные миграции нормализации в девяти крейтах</td></tr>
+          <tr><td><span class="mono">forge-git-odb</span></td><td class="dim"><code>if let</code> продлевал жизнь <code>MutexGuard</code> на весь блок — самоблокировка на протухшей записи кэша</td><td>Регрессия падает по таймауту за 5 секунд вместо вечного зависания</td></tr>
+          <tr><td><span class="mono">forge-server</span></td><td class="dim">SSH буферизовал запрос любого размера; <code>X-Forwarded-For</code> принимался на веру</td><td>Лимит 2 ГиБ на SSH; доверие к заголовку — явный флаг, по умолчанию выключен</td></tr>
+          <tr><td><span class="mono">platform-pulls</span></td><td class="dim">Отмена слитого PR писала коммит прямо в вершину целевой ветки и не смотрела правила веток ни разу: ветку, закрытую <code>deny_direct_push</code>, обновлял одним запросом любой с правом <code>Write</code></td><td>Отмена идёт тем же путём, что любая работа: заводит ветку <code>revert-&lt;номер&gt;</code> и открывает PR обратно. Ворота не обходятся, а проходятся</td></tr>
+          <tr><td><span class="mono">platform-pulls</span></td><td class="dim"><code>set_pull_comment_resolved</code> брала идентификатор комментария сырым, а номер PR из адреса выбрасывала: чужой тред закрывался подстановкой своего PR — и вместе с ним отпускали ворота слияния</td><td>Начало у создания, правки и удаления комментария к диффу общее; правка оставляет след, наружу отдаётся признак, а не отметка времени</td></tr>
+          <tr><td><span class="mono">platform-milestones</span></td><td class="dim">Номер вехи выдавался как <code>MAX(number)+1</code>. Вехи удаляются, и старая ссылка не ломалась, а молча открывала другую веху</td><td>Счётчик в своей таблице, начальное значение — из уже выданных номеров, счётчик и вставка в одной транзакции</td></tr>
+          <tr><td><span class="mono">forge-api</span></td><td class="dim">Веб-редактор портил двоичный файл молча: страница читала blob через <code>from_utf8_lossy</code>, каждый негодный байт становился U+FFFD и уходил в <code>textarea</code>, а коммит писал это обратно — с зелёным баннером об успехе</td><td>Один предикат <code>content_is_editable_as_text</code>: по нему проекция отказывает и по нему же гасится кнопка. Ворота в проекции, а не в коже</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Открытые решения</h3>
+    <p>Развилки, которые сознательно не закрыты кодом.</p>
+    <div class="cards">
+      <div class="card">
+        <h3>Форма JSON-списков</h3>
+        <p>Четыре списка отдают <code>{items, next_cursor, has_more}</code> вместо голого массива. Это ломающее изменение контракта, внесённое осознанно: без курсора список однажды приезжает целиком.</p>
+      </div>
+      <div class="card">
+        <h3>Транспорт агента и <code>authorize</code></h3>
+        <p>Агентский транспорт обслуживает приватные репозитории общим токеном, минуя общую авторизацию. Это не забытая строка, а вопрос о том, чем агент является в модели прав — отдельным субъектом или доверенным внутренним каналом.</p>
+      </div>
+      <div class="card">
+        <h3>Списки людей без границы</h3>
+        <p>Коллабораторы, организации и команды страницами не разбиты. Замер сделан: 2 000 коллабораторов — 803 КБ за 0,16 с. Потолок здесь ставят люди, а не машина, и правильный ответ — поиск по имени, а не страницы.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Форж · <code>git-diff</code> · HLD сверен с кодом коммита <code>e8c4070</code>, 7 августа 2026.</span>
+    <span>Схемы собраны генератором: ширина рамок считается по видимому тексту, поэтому раскраска не разъезжает вертикали. Источники — <code>Wiki/</code>, <code>AGENT.md</code> и сам код.</span>
+  </footer>
+
+</div>
+
+</body>
+</html>
